@@ -1,0 +1,706 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run API - Lambda, API Gateway, DynamoDB and Cognito.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  CorsAllowOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: Origin allowed to call the API from a browser.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 10
+    CodeUri: src/
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref EnvironmentName
+        LOG_LEVEL: INFO
+        ALLOW_DEV_AUTH: "false"
+        ALLOW_CUSTOM_ROLE_CLAIM: "false"
+        COGNITO_CLIENT_ID: !Ref UserPoolClient
+        COGNITO_ISSUER: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+        CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+        TABLE_DONATIONS: !Ref DonationsTable
+        TABLE_SHELTERS: !Ref SheltersTable
+        TABLE_COLLECTION_CENTERS: !Ref CollectionCentersTable
+        TABLE_REQUESTS: !Ref RequestsTable
+        TABLE_INVENTORY: !Ref InventoryTable
+        TABLE_TASKS: !Ref TasksTable
+        TABLE_DELIVERIES: !Ref DeliveriesTable
+        TABLE_VOLUNTEERS: !Ref VolunteersTable
+
+Resources:
+  # -------------------------------------------------------------------------
+  # Data
+  # -------------------------------------------------------------------------
+  DonationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: donationId
+          AttributeType: S
+        - AttributeName: donorId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: donationId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: donorId-createdAt-index
+          KeySchema:
+            - AttributeName: donorId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  SheltersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: shelterId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: shelterId
+          KeyType: HASH
+
+  CollectionCentersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: centerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: centerId
+          KeyType: HASH
+
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: requestId
+          AttributeType: S
+        - AttributeName: shelterId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: requestId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: shelterId-createdAt-index
+          KeySchema:
+            - AttributeName: shelterId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: centerId
+          AttributeType: S
+        - AttributeName: category
+          AttributeType: S
+      KeySchema:
+        - AttributeName: centerId
+          KeyType: HASH
+        - AttributeName: category
+          KeyType: RANGE
+
+  TasksTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: taskId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: taskId
+          KeyType: HASH
+
+  DeliveriesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: deliveryId
+          AttributeType: S
+        - AttributeName: shelterId
+          AttributeType: S
+        - AttributeName: volunteerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: deliveryId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: shelterId-index
+          KeySchema:
+            - AttributeName: shelterId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: volunteerId-index
+          KeySchema:
+            - AttributeName: volunteerId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  VolunteersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: volunteerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: volunteerId
+          KeyType: HASH
+
+  # -------------------------------------------------------------------------
+  # Donation images (private, encrypted, short-lived presigned URLs only)
+  # -------------------------------------------------------------------------
+  ImagesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "blanket-run-images-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Ref CorsAllowOrigin
+            AllowedMethods: [PUT]
+            # Exactly the headers the presigned PUT is signed for.
+            AllowedHeaders:
+              - Content-Type
+              - x-amz-server-side-encryption
+            ExposedHeaders: [ETag]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  ImagesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ImagesBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ImagesBucket.Arn
+              - !Sub "${ImagesBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  # -------------------------------------------------------------------------
+  # Identity
+  # -------------------------------------------------------------------------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${EnvironmentName}-blanket-run-users"
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "OFF"
+      Schema:
+        - Name: role
+          AttributeDataType: String
+          Mutable: true
+          Required: false
+        - Name: shelterId
+          AttributeDataType: String
+          Mutable: true
+          Required: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: blanket-run-web
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      # Do not reveal whether an email exists during sign-in or reset.
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: admin
+      Description: Blanket Run administrators
+
+  DonorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: donor
+      Description: Donors who register items
+
+  VolunteerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: volunteer
+      Description: Volunteers who move items
+
+  ShelterGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: shelter
+      Description: Shelter coordinators
+
+  # -------------------------------------------------------------------------
+  # API
+  # -------------------------------------------------------------------------
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub "${EnvironmentName}-blanket-run-api"
+      StageName: v1
+      Cors:
+        AllowOrigin: !Ref CorsAllowOrigin
+        AllowHeaders: "'Authorization,Content-Type'"
+        AllowMethods: "'GET,POST,PATCH,OPTIONS'"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        # A browser preflight request has no token. Without this, CORS fails.
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt UserPool.Arn
+            Identity:
+              Header: Authorization
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+
+  # -------------------------------------------------------------------------
+  # Logs (14 day retention keeps the cost and the data small)
+  # -------------------------------------------------------------------------
+  DonationsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-donations"
+      RetentionInDays: 14
+
+  SheltersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-shelters"
+      RetentionInDays: 14
+
+  RequestsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-requests"
+      RetentionInDays: 14
+
+  InventoryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-inventory"
+      RetentionInDays: 14
+
+  TasksLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-tasks"
+      RetentionInDays: 14
+
+  DeliveriesLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-deliveries"
+      RetentionInDays: 14
+
+  VolunteersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-volunteers"
+      RetentionInDays: 14
+
+  DashboardLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EnvironmentName}-blanket-run-dashboard"
+      RetentionInDays: 14
+
+  # -------------------------------------------------------------------------
+  # Functions
+  # -------------------------------------------------------------------------
+  DonationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-donations"
+      Handler: handlers.donations.lambda_handler
+      Environment:
+        Variables:
+          IMAGES_BUCKET: !Ref ImagesBucket
+          UPLOAD_EXPIRY_SECONDS: "300"
+          MAX_UPLOAD_BYTES: "5242880"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DonationsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref CollectionCentersTable
+        # Only the donations prefix. The role signs PUT and GET URLs for it.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+              Resource: !Sub "${ImagesBucket.Arn}/donations/*"
+      Events:
+        ListDonations:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations
+            Method: GET
+        CreateDonation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations
+            Method: POST
+        CreateUploadUrl:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations/upload-url
+            Method: POST
+        ConfirmUpload:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations/{donationId}/confirm-upload
+            Method: POST
+        ListDonationImages:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations/{donationId}/images
+            Method: GET
+        GetDonation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations/{donationId}
+            Method: GET
+        UpdateDonation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /donations/{donationId}
+            Method: PATCH
+        ListCollectionCenters:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /collection-centers
+            Method: GET
+
+  SheltersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-shelters"
+      Handler: handlers.shelters.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+      Events:
+        CurrentShelter:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /shelters/me
+            Method: GET
+        ListShelters:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /shelters
+            Method: GET
+        GetShelter:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /shelters/{shelterId}
+            Method: GET
+
+  RequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-requests"
+      Handler: handlers.requests.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+      Events:
+        ListRequests:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /requests
+            Method: GET
+        CreateRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /requests
+            Method: POST
+        GetRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /requests/{requestId}
+            Method: GET
+        ApproveRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /requests/{requestId}/approve
+            Method: POST
+        ReceiveRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /requests/{requestId}/receive
+            Method: POST
+
+  InventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-inventory"
+      Handler: handlers.inventory.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        ListInventory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /inventory
+            Method: GET
+        InventorySummary:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /inventory/summary
+            Method: GET
+
+  TasksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-tasks"
+      Handler: handlers.tasks.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TasksTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+      Events:
+        ListTasks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /tasks
+            Method: GET
+        ClaimTask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /tasks/{taskId}/claim
+            Method: POST
+        UpdateTask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /tasks/{taskId}
+            Method: PATCH
+
+  DeliveriesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-deliveries"
+      Handler: handlers.deliveries.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+      Events:
+        ListDeliveries:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /deliveries
+            Method: GET
+        GetDelivery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /deliveries/{deliveryId}
+            Method: GET
+        ConfirmDelivery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /deliveries/{deliveryId}/confirm
+            Method: POST
+
+  VolunteersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-volunteers"
+      Handler: handlers.volunteers.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref VolunteersTable
+      Events:
+        ListVolunteers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /volunteers
+            Method: GET
+
+  DashboardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${EnvironmentName}-blanket-run-dashboard"
+      Handler: handlers.dashboard.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref DonationsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SheltersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref TasksTable
+      Events:
+        DashboardSummary:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /dashboard/summary
+            Method: GET
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL for the frontend. Set it as NEXT_PUBLIC_API_BASE_URL.
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/v1"
+  UserPoolId:
+    Description: Cognito user pool id.
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: Cognito app client id (no secret).
+    Value: !Ref UserPoolClient
+  Region:
+    Description: AWS region of the stack.
+    Value: !Ref AWS::Region
+  DonationsTableName:
+    Description: DynamoDB donations table.
+    Value: !Ref DonationsTable
+  SheltersTableName:
+    Description: DynamoDB shelters table.
+    Value: !Ref SheltersTable
+  CollectionCentersTableName:
+    Description: DynamoDB collection centers table.
+    Value: !Ref CollectionCentersTable
+  RequestsTableName:
+    Description: DynamoDB requests table.
+    Value: !Ref RequestsTable
+  InventoryTableName:
+    Description: DynamoDB inventory table.
+    Value: !Ref InventoryTable
+  TasksTableName:
+    Description: DynamoDB tasks table.
+    Value: !Ref TasksTable
+  DeliveriesTableName:
+    Description: DynamoDB deliveries table.
+    Value: !Ref DeliveriesTable
+  VolunteersTableName:
+    Description: DynamoDB volunteers table.
+    Value: !Ref VolunteersTable
+  ImagesBucketName:
+    Description: Private S3 bucket for donation images.
+    Value: !Ref ImagesBucket

@@ -1,0 +1,11 @@
+[project]
+name = "blanket-run-backend"
+version = "0.1.0"
+description = "Blanket Run winter relief coordination API"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-ra"
+filterwarnings = ["error::DeprecationWarning"]

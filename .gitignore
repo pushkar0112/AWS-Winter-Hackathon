@@ -1,0 +1,30 @@
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Local data and generated files
+.local/
+*.log
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.aws-sam/
+*.egg-info/
+coverage.xml
+.coverage
+
+# OS / editor
+.DS_Store
