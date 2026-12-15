@@ -158,6 +158,65 @@ class RequestRepository(BaseRepository):
             raise
         return response.get("Attributes", {})
 
+    def fulfill_with_distribution(
+        self,
+        *,
+        request_id: str,
+        center_id: str,
+        category: str,
+        quantity: int,
+        updated_at: str,
+    ) -> None:
+        """Fulfill an approved request and move reserved stock to distributed.
+
+        Both writes are conditional and transactional so a failure cannot leave
+        the request fulfilled while inventory stays inconsistent.
+        """
+
+        transaction = [
+            {
+                "Update": {
+                    "TableName": self.table_name,
+                    "Key": {"requestId": request_id},
+                    "UpdateExpression": "SET #status = :fulfilled, updatedAt = :now",
+                    "ConditionExpression": "#status = :approved AND attribute_exists(requestId)",
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": {
+                        ":fulfilled": "fulfilled",
+                        ":approved": "approved",
+                        ":now": updated_at,
+                    },
+                }
+            },
+            {
+                "Update": {
+                    "TableName": self.inventory_table_name,
+                    "Key": {"centerId": center_id, "category": category},
+                    "UpdateExpression": (
+                        "SET reserved = reserved - :quantity, "
+                        "distributed = distributed + :quantity, updatedAt = :now"
+                    ),
+                    "ConditionExpression": "attribute_exists(centerId) AND reserved >= :quantity",
+                    "ExpressionAttributeValues": {":quantity": quantity, ":now": updated_at},
+                }
+            },
+        ]
+
+        try:
+            self.table.meta.client.transact_write_items(TransactItems=transaction)
+        except ClientError as error:
+            if not is_transaction_cancelled(error):
+                raise
+            reasons = error.response.get("CancellationReasons") or []
+            request_reason = reasons[0].get("Code") if reasons else None
+            inventory_reason = reasons[1].get("Code") if len(reasons) > 1 else None
+
+            if inventory_reason == "ConditionalCheckFailed":
+                raise NotFound("The matching inventory reservation was not found.") from error
+            if request_reason == "ConditionalCheckFailed":
+                raise RequestNotPending() from error
+            raise Conflict("The receipt confirmation could not be completed.") from error
+
     def get_or_raise_missing(self, request_id: str) -> dict[str, Any]:
         try:
             return self.get(request_id)

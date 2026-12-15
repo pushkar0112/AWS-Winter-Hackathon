@@ -111,6 +111,42 @@ class TaskRepository(BaseRepository):
             raise
         return response.get("Attributes", {})
 
+    def cancel(self, task_id: str, volunteer_id: str | None, updated_at: str) -> dict[str, Any]:
+        try:
+            if volunteer_id:
+                response = self.table.update_item(
+                    Key={"taskId": task_id},
+                    UpdateExpression="SET #status = :cancelled, updatedAt = :now",
+                    ConditionExpression="attribute_exists(taskId) AND claimedBy = :volunteer AND #status IN (:claimed, :picked_up)",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={
+                        ":cancelled": "cancelled",
+                        ":claimed": "claimed",
+                        ":picked_up": "picked_up",
+                        ":volunteer": volunteer_id,
+                        ":now": updated_at,
+                    },
+                    ReturnValues="ALL_NEW",
+                )
+            else:
+                response = self.table.update_item(
+                    Key={"taskId": task_id},
+                    UpdateExpression="SET #status = :cancelled, updatedAt = :now",
+                    ConditionExpression="attribute_exists(taskId) AND #status = :available",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={
+                        ":cancelled": "cancelled",
+                        ":available": "available",
+                        ":now": updated_at,
+                    },
+                    ReturnValues="ALL_NEW",
+                )
+        except ClientError as error:
+            if is_conditional_failure(error):
+                raise Conflict("This task cannot be cancelled in its current state.") from error
+            raise
+        return response.get("Attributes", {})
+
     def get_or_none(self, task_id: str) -> dict[str, Any] | None:
         response = self.table.get_item(Key={"taskId": task_id})
         item = response.get("Item")

@@ -9,6 +9,12 @@ from common.router import ApiRequest, Router, handle as handle_event
 from models.enums import Role
 from models.schemas import ShelterRequestCreate
 from repositories.base import decode_cursor
+from repositories.notifications import (
+    ActivityRepository,
+    NotificationPreferenceRepository,
+    NotificationRepository,
+)
+from services.notification_service import NotificationService
 from services.requests import RequestService
 
 router = Router("requests")
@@ -18,7 +24,13 @@ _service: RequestService | None = None
 def service() -> RequestService:
     global _service
     if _service is None:
-        _service = RequestService()
+        _service = RequestService(
+            notifications=NotificationService(
+                notifications=NotificationRepository(),
+                activity=ActivityRepository(),
+                preferences=NotificationPreferenceRepository(),
+            )
+        )
     return _service
 
 

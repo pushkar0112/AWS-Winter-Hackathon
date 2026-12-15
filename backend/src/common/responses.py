@@ -44,7 +44,7 @@ def cors_headers() -> dict[str, str]:
     return {
         "Content-Type": "application/json",
         "Access-Control-Allow-Origin": get_settings().cors_origin,
-        "Access-Control-Allow-Headers": "Authorization,Content-Type",
+        "Access-Control-Allow-Headers": "Authorization,Content-Type,x-dev-user-role,x-dev-user-id,x-dev-user-name,x-dev-user-shelter-id",
         "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
         "Cache-Control": "no-store",
     }

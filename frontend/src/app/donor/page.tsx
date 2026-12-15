@@ -41,9 +41,15 @@ const journey: Array<{ status: DonationStatus; label: string; icon: typeof Clock
 
 const statusIndex: Record<DonationStatus, number> = {
   pending: 0,
+  submitted: 0,
+  approved: 0,
+  received: 0,
+  verified: 0,
+  inventory_available: 0,
   collected: 1,
   in_transit: 2,
   delivered: 3,
+  rejected: -1,
   cancelled: -1,
 };
 

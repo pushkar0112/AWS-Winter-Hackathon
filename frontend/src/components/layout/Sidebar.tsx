@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  Bell,
   Boxes,
   ClipboardList,
   HeartHandshake,
@@ -31,6 +32,7 @@ import type { DemoUser, Role } from "@/types";
 
 const icons: Record<string, LucideIcon> = {
   BarChart3,
+  Bell,
   Boxes,
   ClipboardList,
   HeartHandshake,

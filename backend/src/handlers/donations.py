@@ -15,6 +15,12 @@ from models.schemas import (
 )
 from repositories.base import decode_cursor
 from services.donations import DonationService
+from repositories.notifications import (
+    ActivityRepository,
+    NotificationPreferenceRepository,
+    NotificationRepository,
+)
+from services.notification_service import NotificationService
 from services.uploads import UploadService
 
 router = Router("donations")
@@ -25,7 +31,16 @@ _upload_service: UploadService | None = None
 def service() -> DonationService:
     global _service
     if _service is None:
-        _service = DonationService()
+        from repositories.inventory import InventoryRepository
+
+        _service = DonationService(
+            inventory=InventoryRepository(),
+            notifications=NotificationService(
+                notifications=NotificationRepository(),
+                activity=ActivityRepository(),
+                preferences=NotificationPreferenceRepository(),
+            )
+        )
     return _service
 
 
@@ -102,6 +117,32 @@ def update_donation(request: ApiRequest) -> HandlerResult:
             payload.status.value,
         )
     )
+
+
+@router.route("POST", "/donations/{donationId}/approve", roles=(Role.ADMIN,))
+def approve_donation(request: ApiRequest) -> HandlerResult:
+    return HandlerResult(service().approve(request.identity, request.path_params["donationId"]))
+
+
+@router.route("POST", "/donations/{donationId}/receive", roles=(Role.ADMIN,))
+def receive_donation(request: ApiRequest) -> HandlerResult:
+    quantity = None
+    if isinstance(request.body, dict):
+        quantity = request.body.get("quantity")
+    return HandlerResult(service().receive(request.identity, request.path_params["donationId"], quantity))
+
+
+@router.route("POST", "/donations/{donationId}/verify", roles=(Role.ADMIN,))
+def verify_donation(request: ApiRequest) -> HandlerResult:
+    quantity = None
+    if isinstance(request.body, dict):
+        quantity = request.body.get("quantity")
+    return HandlerResult(service().verify(request.identity, request.path_params["donationId"], quantity))
+
+
+@router.route("POST", "/donations/{donationId}/cancel", roles=(Role.ADMIN, Role.DONOR))
+def cancel_donation(request: ApiRequest) -> HandlerResult:
+    return HandlerResult(service().cancel(request.identity, request.path_params["donationId"]))
 
 
 @router.route("GET", "/collection-centers", roles=tuple(Role))

@@ -103,9 +103,11 @@ def test_donor_cannot_read_another_donors_donation():
 def request_service(available: int = 50, requests=None, shelters=None):
     inventory = FakeInventoryRepository(available=available)
     shelters = shelters or FakeShelterRepository()
+    req_repo = requests or FakeRequestRepository()
+    req_repo.inventory = inventory
     return (
         RequestService(
-            requests=requests or FakeRequestRepository(),
+            requests=req_repo,
             shelters=shelters,
             inventory=inventory,
         ),

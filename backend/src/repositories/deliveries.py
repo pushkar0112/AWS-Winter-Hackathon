@@ -68,7 +68,51 @@ class DeliveryRepository(BaseRepository):
         )
         return item
 
+    def delay(self, delivery_id: str, scheduled_for: str, updated_at: str, reason: str | None = None) -> dict[str, Any]:
+        try:
+            response = self.table.update_item(
+                Key={"deliveryId": delivery_id},
+                UpdateExpression="SET #status = :delayed, scheduledFor = :scheduledFor, delayReason = :reason, updatedAt = :updatedAt",
+                ConditionExpression="attribute_exists(deliveryId)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":delayed": "delayed",
+                    ":scheduledFor": scheduled_for,
+                    ":reason": reason or "",
+                    ":updatedAt": updated_at,
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            if is_conditional_failure(error):
+                raise Conflict("Delivery not found.") from error
+            raise
+        return response.get("Attributes", {})
+
+    def cancel(self, delivery_id: str, updated_at: str) -> dict[str, Any]:
+        try:
+            response = self.table.update_item(
+                Key={"deliveryId": delivery_id},
+                UpdateExpression="SET #status = :cancelled, updatedAt = :updatedAt",
+                ConditionExpression="attribute_exists(deliveryId) AND #status <> :delivered",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":cancelled": "cancelled",
+                    ":delivered": "delivered",
+                    ":updatedAt": updated_at,
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            if is_conditional_failure(error):
+                raise Conflict("This delivery cannot be cancelled.") from error
+            raise
+        return response.get("Attributes", {})
+
     def confirm(self, delivery_id: str, completed_at: str) -> dict[str, Any]:
+        item = self.get(delivery_id)
+        if item.get("status") == "delivered":
+            return item
         try:
             response = self.table.update_item(
                 Key={"deliveryId": delivery_id},

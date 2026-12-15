@@ -61,6 +61,18 @@ class Settings:
         self.table_tasks = source.get("TABLE_TASKS", f"{DEFAULT_PREFIX}-tasks")
         self.table_deliveries = source.get("TABLE_DELIVERIES", f"{DEFAULT_PREFIX}-deliveries")
         self.table_volunteers = source.get("TABLE_VOLUNTEERS", f"{DEFAULT_PREFIX}-volunteers")
+        self.table_allocations = source.get(
+            "TABLE_ALLOCATIONS", f"{DEFAULT_PREFIX}-allocations"
+        )
+        self.table_notifications = source.get(
+            "TABLE_NOTIFICATIONS", f"{DEFAULT_PREFIX}-notifications"
+        )
+        self.table_activity = source.get(
+            "TABLE_ACTIVITY", f"{DEFAULT_PREFIX}-activity"
+        )
+        self.table_notification_preferences = source.get(
+            "TABLE_NOTIFICATION_PREFERENCES", f"{DEFAULT_PREFIX}-notification-preferences"
+        )
 
         # Donation image storage. The bucket stays private; the API hands out
         # short-lived presigned URLs only.

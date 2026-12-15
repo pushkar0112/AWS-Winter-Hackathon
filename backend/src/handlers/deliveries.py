@@ -8,7 +8,13 @@ from common.responses import HandlerResult
 from common.router import ApiRequest, Router, handle as handle_event
 from models.enums import Role
 from repositories.base import decode_cursor
+from repositories.notifications import (
+    ActivityRepository,
+    NotificationPreferenceRepository,
+    NotificationRepository,
+)
 from services.deliveries import DeliveryService
+from services.notification_service import NotificationService
 
 router = Router("deliveries")
 _service: DeliveryService | None = None
@@ -17,7 +23,13 @@ _service: DeliveryService | None = None
 def service() -> DeliveryService:
     global _service
     if _service is None:
-        _service = DeliveryService()
+        _service = DeliveryService(
+            notifications=NotificationService(
+                notifications=NotificationRepository(),
+                activity=ActivityRepository(),
+                preferences=NotificationPreferenceRepository(),
+            )
+        )
     return _service
 
 
@@ -41,6 +53,25 @@ def get_delivery(request: ApiRequest) -> HandlerResult:
 def confirm_delivery(request: ApiRequest) -> HandlerResult:
     return HandlerResult(
         service().confirm(request.identity, request.path_params["deliveryId"])
+    )
+
+
+@router.route("POST", "/deliveries/{deliveryId}/delay", roles=(Role.SHELTER, Role.VOLUNTEER, Role.ADMIN))
+def delay_delivery(request: ApiRequest) -> HandlerResult:
+    reason = request.body.get("reason") if isinstance(request.body, dict) else None
+    scheduled_for = request.body.get("scheduledFor") if isinstance(request.body, dict) else None
+    return HandlerResult(
+        service().delay_delivery(
+            request.identity, request.path_params["deliveryId"], reason, scheduled_for
+        )
+    )
+
+
+@router.route("POST", "/deliveries/{deliveryId}/cancel", roles=(Role.SHELTER, Role.VOLUNTEER, Role.ADMIN))
+def cancel_delivery(request: ApiRequest) -> HandlerResult:
+    reason = request.body.get("reason") if isinstance(request.body, dict) else None
+    return HandlerResult(
+        service().cancel_delivery(request.identity, request.path_params["deliveryId"], reason)
     )
 
 

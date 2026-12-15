@@ -7,7 +7,7 @@ payloads match the frontend TypeScript interfaces.
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -23,6 +23,7 @@ from models.enums import (
     DeliveryStatus,
     DonationStatus,
     ItemCategory,
+    RecommendationStatus,
     RequestStatus,
     TaskStatus,
     Urgency,
@@ -80,6 +81,11 @@ class DonationOut(ApiModel):
     photo_count: int = 0
     photo_keys: list[str] = Field(default_factory=list)
     notes: str = ""
+    received_quantity: int = 0
+    verified_quantity: int = 0
+    verified_by: str | None = None
+    verified_at: str | None = None
+    inventory_added: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -288,3 +294,142 @@ class DashboardSummaryOut(ApiModel):
     recent_donations: list[DonationOut] = Field(default_factory=list)
     critical_requests: list[ShelterRequestOut] = Field(default_factory=list)
     recent_deliveries: list[DeliveryOut] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Allocation recommendations
+# ---------------------------------------------------------------------------
+
+
+class ScoringFactorOut(ApiModel):
+    name: str
+    raw_score: float = Field(ge=0, le=1)
+    weight: float = Field(ge=0, le=1)
+    contribution: float = Field(ge=0, le=1)
+    available: bool = True
+    note: str = ""
+
+
+class ScoringBreakdownOut(ApiModel):
+    priority_score: float = Field(ge=0, le=100)
+    factors: list[ScoringFactorOut] = Field(default_factory=list)
+    effective_weights: dict[str, float] = Field(default_factory=dict)
+    omitted_factors: list[str] = Field(default_factory=list)
+    normalization: str = ""
+
+
+class AllocationRecommendationOut(ApiModel):
+    id: str
+    request_id: str
+    shelter_id: str
+    shelter_name: str
+    category: ItemCategory
+    requested_quantity: int
+    recommended_quantity: int
+    approved_quantity: int | None = None
+    priority_score: float = Field(ge=0, le=100)
+    priority_category: str
+    available_inventory: int = Field(ge=0)
+    unfulfilled_quantity: int = Field(ge=0)
+    inventory_center: str
+    inventory_center_id: str
+    distance_km: float = 0
+    eta_hours: float = 0
+    urgency: Urgency
+    scoring_breakdown: ScoringBreakdownOut
+    explanation: str
+    reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    created_at: str
+    status: RecommendationStatus
+
+
+class AllocationGenerateOut(ApiModel):
+    recommendations: list[AllocationRecommendationOut]
+    generated_count: int
+    skipped_requests: list[str] = Field(default_factory=list)
+
+
+class AllocationDecisionInput(InputModel):
+    quantity: int | None = Field(default=None, ge=1)
+    reason: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Analytics
+# ---------------------------------------------------------------------------
+
+
+class AnalyticsRangeOut(ApiModel):
+    preset: str
+    start: str
+    end: str
+
+
+class TimeSeriesPointOut(ApiModel):
+    date: str
+    donations: int = 0
+    donation_quantity: int = 0
+    deliveries: int = 0
+    requests: int = 0
+
+
+class CategoryBreakdownOut(ApiModel):
+    category: str
+    quantity: int
+
+
+class InventoryBreakdownOut(ApiModel):
+    center: str
+    category: str
+    available: int
+    reserved: int
+    distributed: int
+
+
+class ShelterRankingOut(ApiModel):
+    shelter_id: str
+    name: str
+    fulfilled_requests: int
+    delivered_quantity: int
+
+
+class UrgencyCountOut(ApiModel):
+    urgency: str
+    count: int
+
+
+class GeoPointOut(ApiModel):
+    id: str
+    name: str
+    kind: str
+    latitude: float
+    longitude: float
+    value: int = 0
+
+
+class DeliveryPerformanceOut(ApiModel):
+    total: int = 0
+    delivered: int = 0
+    delayed: int = 0
+    scheduled: int = 0
+    in_transit: int = 0
+    success_rate: float = 0.0
+    average_completion_days: float = 0.0
+
+
+class AnalyticsReportOut(ApiModel):
+    role: str
+    generated_at: str
+    range: AnalyticsRangeOut
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    donations_over_time: list[TimeSeriesPointOut] = Field(default_factory=list)
+    donations_by_category: list[CategoryBreakdownOut] = Field(default_factory=list)
+    request_status_counts: dict[str, int] = Field(default_factory=dict)
+    inventory_breakdown: list[InventoryBreakdownOut] = Field(default_factory=list)
+    shelter_rankings: list[ShelterRankingOut] = Field(default_factory=list)
+    delivery_performance: DeliveryPerformanceOut = Field(default_factory=DeliveryPerformanceOut)
+    urgency_distribution: list[UrgencyCountOut] = Field(default_factory=list)
+    geographic: list[GeoPointOut] = Field(default_factory=list)
+    geographic_available: bool = False

@@ -12,6 +12,7 @@ from models.schemas import TaskOut
 from repositories.deliveries import DeliveryRepository
 from repositories.tasks import TaskRepository
 from services.mappers import to_task
+from services.notification_service import NotificationService
 
 logger = get_logger("blanketrun.tasks")
 
@@ -23,9 +24,11 @@ class TaskService:
         self,
         tasks: TaskRepository | None = None,
         deliveries: DeliveryRepository | None = None,
+        notifications: NotificationService | None = None,
     ) -> None:
         self.tasks = tasks or TaskRepository()
         self.deliveries = deliveries or DeliveryRepository()
+        self.notifications = notifications
 
     def list(self, identity: Identity) -> list[TaskOut]:
         if identity.is_admin:
@@ -49,6 +52,98 @@ class TaskService:
             raise Conflict("Another volunteer already claimed this task.")
 
         updated = self.tasks.claim(task_id, identity.user_id, utc_now_iso())
+        if self.notifications is not None:
+            self.notifications.emit(
+                recipient_id=identity.user_id,
+                category="delivery",
+                title="Delivery claimed",
+                message=f"You claimed task {task_id}.",
+                related_type="task",
+                related_id=task_id,
+                idempotency_key=f"task_claimed:{task_id}:{identity.user_id}",
+            )
+            self.notifications.emit(
+                recipient_id="admin",
+                category="delivery",
+                title="Delivery claimed",
+                message=f"Task {task_id} claimed by {identity.name}.",
+                related_type="task",
+                related_id=task_id,
+                idempotency_key=f"task_claimed_admin:{task_id}:{identity.user_id}",
+            )
+            self.notifications.record_activity(
+                actor=identity,
+                action="delivery_claimed",
+                entity_type="task",
+                entity_id=task_id,
+                summary=f"Task {task_id} claimed.",
+                volunteer_id=identity.user_id,
+                to_status="claimed",
+                idempotency_key=f"activity:delivery_claimed:{task_id}:{identity.user_id}",
+            )
+        return to_task(updated)
+
+    def cancel(self, identity: Identity, task_id: str, reason: str | None = None) -> TaskOut:
+        return self.cancel_task(identity, task_id, reason)
+
+    def cancel_task(self, identity: Identity, task_id: str, reason: str | None = None) -> TaskOut:
+        if identity.role not in (Role.VOLUNTEER, Role.ADMIN):
+            raise Forbidden("Only volunteers and administrators can cancel tasks.")
+
+        task = self.tasks.require(task_id)
+        if identity.role is Role.VOLUNTEER and task.get("claimedBy") not in (None, identity.user_id):
+            raise Forbidden("This task is not assigned to you.")
+        if task.get("status") in ("delivered", "cancelled"):
+            raise Conflict("This task is already closed.")
+
+        volunteer_id = identity.user_id if identity.role is Role.VOLUNTEER else task.get("claimedBy")
+        updated = self.tasks.cancel(task_id, volunteer_id, utc_now_iso())
+
+        if self.notifications is not None:
+            action_name = "delivery_cancelled"
+            self.notifications.emit(
+                recipient_id=identity.user_id,
+                category="delivery",
+                title="Delivery cancelled",
+                message=f"Task {task_id} cancelled. {reason or ''}".strip(),
+                related_type="task",
+                related_id=task_id,
+                idempotency_key=f"delivery_cancelled:{task_id}:{identity.user_id}",
+                critical=True,
+            )
+            self.notifications.emit(
+                recipient_id="admin",
+                category="delivery",
+                title="Delivery cancelled",
+                message=f"Task {task_id} cancelled by {identity.name}.",
+                related_type="task",
+                related_id=task_id,
+                idempotency_key=f"delivery_cancelled_admin:{task_id}:{identity.user_id}",
+                critical=True,
+            )
+            shelter_id = str(updated.get("shelterId")) if updated.get("shelterId") else None
+            if shelter_id:
+                self.notifications.emit(
+                    recipient_id=shelter_id,
+                    category="delivery",
+                    title="Delivery cancelled",
+                    message=f"Delivery for task {task_id} was cancelled.",
+                    related_type="task",
+                    related_id=task_id,
+                    idempotency_key=f"delivery_cancelled_shelter:{task_id}",
+                    critical=True,
+                )
+            self.notifications.record_activity(
+                actor=identity,
+                action=action_name,
+                entity_type="task",
+                entity_id=task_id,
+                summary=f"Task {task_id} cancelled.",
+                volunteer_id=identity.user_id,
+                from_status=task.get("status"),
+                to_status="cancelled",
+                idempotency_key=f"activity:delivery_cancelled:{task_id}:{identity.user_id}",
+            )
         return to_task(updated)
 
     def update_status(self, identity: Identity, task_id: str, target: str) -> TaskOut:
@@ -74,8 +169,53 @@ class TaskService:
             updated_at=utc_now_iso(),
         )
 
+        if self.notifications is not None:
+            action_name = "delivery_picked_up" if target == "picked_up" else "delivery_completed"
+            title = "Delivery picked up" if target == "picked_up" else "Delivery completed"
+            self.notifications.emit(
+                recipient_id=identity.user_id,
+                category="delivery",
+                title=title,
+                message=f"Task {task_id} {target.replace('_', ' ')}.\n",
+                related_type="task",
+                related_id=task_id,
+                idempotency_key=f"{action_name}:{task_id}:{identity.user_id}",
+            )
+            self.notifications.emit(
+                recipient_id="admin",
+                category="delivery",
+                title=title,
+                message=f"Task {task_id} {target.replace('_', ' ')} by {identity.name}.",
+                related_type="task",
+                related_id=task_id,
+                idempotency_key=f"{action_name}_admin:{task_id}:{identity.user_id}",
+            )
+            self.notifications.record_activity(
+                actor=identity,
+                action=action_name,
+                entity_type="task",
+                entity_id=task_id,
+                summary=f"Task {task_id} {target.replace('_', ' ')}.",
+                volunteer_id=identity.user_id,
+                from_status=from_status,
+                to_status=target,
+                idempotency_key=f"activity:{action_name}:{task_id}:{identity.user_id}",
+            )
+
         if target == "delivered":
             self._record_delivery(updated, identity)
+            if self.notifications is not None:
+                shelter_id = str(updated.get("shelterId")) if updated.get("shelterId") else None
+                if shelter_id:
+                    self.notifications.emit(
+                        recipient_id=shelter_id,
+                        category="delivery",
+                        title="Delivery completed",
+                        message=f"Delivery for task {task_id} completed.",
+                        related_type="task",
+                        related_id=task_id,
+                        idempotency_key=f"delivery_completed_shelter:{task_id}",
+                    )
 
         return to_task(updated)
 

@@ -51,6 +51,52 @@ class InventoryRepository(BaseRepository):
             raise
         return response.get("Attributes", {})
 
+    def release_reservation(self, center_id: str, category: str, quantity: int, updated_at: str) -> dict[str, Any]:
+        """Move reserved units back to available."""
+
+        try:
+            response = self.table.update_item(
+                Key={"centerId": center_id, "category": category},
+                UpdateExpression=(
+                    "SET reserved = reserved - :quantity, "
+                    "available = available + :quantity, updatedAt = :updatedAt"
+                ),
+                ConditionExpression="attribute_exists(centerId) AND reserved >= :quantity",
+                ExpressionAttributeValues={":quantity": quantity, ":updatedAt": updated_at},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            if is_conditional_failure(error):
+                raise NotFound("The matching inventory reservation was not found.") from error
+            raise
+        return response.get("Attributes", {})
+
+    def add_available(self, center_id: str, category: str, quantity: int, updated_at: str) -> dict[str, Any]:
+        """Increase available stock (donation verified). Create row if needed."""
+
+        try:
+            response = self.table.update_item(
+                Key={"centerId": center_id, "category": category},
+                UpdateExpression=(
+                    "SET available = if_not_exists(available, :zero) + :quantity, "
+                    "reserved = if_not_exists(reserved, :zero), "
+                    "distributed = if_not_exists(distributed, :zero), "
+                    "updatedAt = :updatedAt, #center = if_not_exists(#center, :center)"
+                ),
+                ConditionExpression="attribute_exists(centerId) OR attribute_not_exists(centerId)",
+                ExpressionAttributeNames={"#center": "center"},
+                ExpressionAttributeValues={
+                    ":quantity": quantity,
+                    ":zero": 0,
+                    ":updatedAt": updated_at,
+                    ":center": center_id,
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            raise
+        return response.get("Attributes", {})
+
     def mark_distributed(self, center_id: str, category: str, quantity: int, updated_at: str) -> dict[str, Any]:
         """Move reserved units to distributed after a confirmed handover."""
 
@@ -70,3 +116,6 @@ class InventoryRepository(BaseRepository):
                 raise NotFound("The matching inventory reservation was not found.") from error
             raise
         return response.get("Attributes", {})
+
+    def fulfill_with_distribution(self, center_id: str, category: str, quantity: int, updated_at: str) -> dict[str, Any]:
+        return self.mark_distributed(center_id, category, quantity, updated_at)

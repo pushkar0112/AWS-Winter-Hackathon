@@ -18,9 +18,15 @@ interface Meta {
 
 export const donationStatusMeta: Record<DonationStatus, Meta> = {
   pending: { label: "Pending collection", tone: "neutral" },
+  submitted: { label: "Submitted", tone: "neutral" },
+  approved: { label: "Approved", tone: "info" },
+  received: { label: "Received", tone: "info" },
+  verified: { label: "Verified", tone: "success" },
+  inventory_available: { label: "In inventory", tone: "success" },
   collected: { label: "Collected", tone: "info" },
   in_transit: { label: "In transit", tone: "accent" },
   delivered: { label: "Delivered", tone: "success" },
+  rejected: { label: "Rejected", tone: "danger" },
   cancelled: { label: "Cancelled", tone: "danger" },
 };
 
@@ -36,6 +42,8 @@ export const taskStatusMeta: Record<TaskStatus, Meta> = {
   claimed: { label: "Claimed by you", tone: "accent" },
   picked_up: { label: "Picked up", tone: "info" },
   delivered: { label: "Delivered", tone: "success" },
+  cancelled: { label: "Cancelled", tone: "danger" },
+  delayed: { label: "Delayed", tone: "warning" },
 };
 
 export const deliveryStatusMeta: Record<DeliveryStatus, Meta> = {
@@ -43,6 +51,7 @@ export const deliveryStatusMeta: Record<DeliveryStatus, Meta> = {
   in_transit: { label: "In transit", tone: "accent" },
   delivered: { label: "Delivered", tone: "success" },
   delayed: { label: "Delayed", tone: "danger" },
+  cancelled: { label: "Cancelled", tone: "danger" },
 };
 
 export const urgencyMeta: Record<Urgency, Meta> = {

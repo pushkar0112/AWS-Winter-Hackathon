@@ -29,7 +29,10 @@ sys.path.insert(0, str(SRC))
 from common.config import get_settings  # noqa: E402
 from common.responses import cors_headers  # noqa: E402
 from handlers import (  # noqa: E402
+    allocations,
+    analytics,
     dashboard,
+    notifications,
     deliveries,
     donations,
     inventory,
@@ -40,6 +43,10 @@ from handlers import (  # noqa: E402
 )
 
 ROUTES = {
+    "/allocations": allocations,
+    "/analytics": analytics,
+    "/notifications": notifications,
+    "/activity": notifications,
     "/donations": donations,
     "/collection-centers": donations,
     "/shelters": shelters,

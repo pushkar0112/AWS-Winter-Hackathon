@@ -192,13 +192,13 @@ export default function AdminOverviewPage() {
                   <li key={recommendation.id} className="rounded-lg border border-navy-100 p-3.5">
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-[12.5px] font-medium text-navy">
-                        {recommendation.quantity} {pluralize(recommendation.quantity, categoryMeta[recommendation.category].label).toLowerCase()} → {recommendation.shelterName}
+                        {recommendation.recommendedQuantity ?? recommendation.quantity ?? 0} {pluralize(recommendation.recommendedQuantity ?? recommendation.quantity ?? 0, categoryMeta[recommendation.category].label).toLowerCase()} → {recommendation.shelterName}
                       </p>
                       <StatusBadge tone={urgency.tone}>{urgency.label}</StatusBadge>
                     </div>
                     <div className="mt-2 flex items-center gap-2">
-                      <ProgressBar value={recommendation.matchScore} label={`${recommendation.id} match score`} tone="winter" className="flex-1" />
-                      <span className="text-[11px] font-semibold text-navy">{recommendation.matchScore}%</span>
+                      <ProgressBar value={recommendation.priorityScore ?? recommendation.matchScore ?? 0} label={`${recommendation.id} match score`} tone="winter" className="flex-1" />
+                      <span className="text-[11px] font-semibold text-navy">{Math.round(recommendation.priorityScore ?? recommendation.matchScore ?? 0)}%</span>
                     </div>
                     <p className="mt-1.5 text-[10.5px] text-ink-soft">
                       {recommendation.id} · simulated · {recommendation.distanceKm} km

@@ -8,6 +8,12 @@ from common.responses import HandlerResult
 from common.router import ApiRequest, Router, handle as handle_event
 from models.enums import Role
 from models.schemas import TaskStatusUpdate
+from repositories.notifications import (
+    ActivityRepository,
+    NotificationPreferenceRepository,
+    NotificationRepository,
+)
+from services.notification_service import NotificationService
 from services.tasks import TaskService
 
 router = Router("tasks")
@@ -17,7 +23,13 @@ _service: TaskService | None = None
 def service() -> TaskService:
     global _service
     if _service is None:
-        _service = TaskService()
+        _service = TaskService(
+            notifications=NotificationService(
+                notifications=NotificationRepository(),
+                activity=ActivityRepository(),
+                preferences=NotificationPreferenceRepository(),
+            )
+        )
     return _service
 
 
@@ -40,6 +52,14 @@ def update_task(request: ApiRequest) -> HandlerResult:
             request.path_params["taskId"],
             payload.status,
         )
+    )
+
+
+@router.route("POST", "/tasks/{taskId}/cancel", roles=(Role.VOLUNTEER, Role.ADMIN))
+def cancel_task(request: ApiRequest) -> HandlerResult:
+    reason = request.body.get("reason") if isinstance(request.body, dict) else None
+    return HandlerResult(
+        service().cancel_task(request.identity, request.path_params["taskId"], reason)
     )
 
 

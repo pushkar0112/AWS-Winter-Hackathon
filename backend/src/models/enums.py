@@ -25,9 +25,15 @@ class Condition(str, Enum):
 
 class DonationStatus(str, Enum):
     PENDING = "pending"
+    SUBMITTED = "submitted"
+    APPROVED = "approved"
+    RECEIVED = "received"
+    VERIFIED = "verified"
+    INVENTORY_AVAILABLE = "inventory_available"
     COLLECTED = "collected"
     IN_TRANSIT = "in_transit"
     DELIVERED = "delivered"
+    REJECTED = "rejected"
     CANCELLED = "cancelled"
 
 
@@ -50,6 +56,8 @@ class TaskStatus(str, Enum):
     CLAIMED = "claimed"
     PICKED_UP = "picked_up"
     DELIVERED = "delivered"
+    CANCELLED = "cancelled"
+    DELAYED = "delayed"
 
 
 class DeliveryStatus(str, Enum):
@@ -57,6 +65,13 @@ class DeliveryStatus(str, Enum):
     IN_TRANSIT = "in_transit"
     DELIVERED = "delivered"
     DELAYED = "delayed"
+    CANCELLED = "cancelled"
+
+
+class RecommendationStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 URGENCY_ORDER: dict[str, int] = {

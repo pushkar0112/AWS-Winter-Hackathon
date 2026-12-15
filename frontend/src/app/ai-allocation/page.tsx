@@ -10,11 +10,11 @@ import { AIRecommendationCard } from "@/components/dashboard/AIRecommendationCar
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingState } from "@/components/ui/LoadingState";
-import { ConfirmationDialog } from "@/components/ui/ConfirmationDialog";
 import { useMockQuery } from "@/hooks/useMockQuery";
 import {
   averageMatchScore,
   decideRecommendation,
+  generateRecommendations,
   listRecommendations,
 } from "@/services/aiAllocation";
 import { inventoryTotals, listInventory, listRequests } from "@/services/shelters";
@@ -34,7 +34,10 @@ export default function AiAllocationPage() {
 
   const [recommendations, setRecommendations] = useState<Recommendation[] | null>(null);
   const [rejecting, setRejecting] = useState<Recommendation | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const items = recommendations ?? query.data?.recommendations ?? [];
@@ -48,7 +51,16 @@ export default function AiAllocationPage() {
     setBusyId(recommendation.id);
     setMessage(null);
     try {
-      const updated = await decideRecommendation(recommendation.id, status);
+      const quantity =
+        status === "approved"
+          ? quantityDrafts[recommendation.id] ?? recommendation.recommendedQuantity ?? recommendation.quantity
+          : undefined;
+      const updated = await decideRecommendation(
+        recommendation.id,
+        status,
+        quantity,
+        rejectReason,
+      );
       setRecommendations((current) =>
         (current ?? query.data?.recommendations ?? []).map((item) =>
           item.id === updated.id ? updated : item,
@@ -56,12 +68,30 @@ export default function AiAllocationPage() {
       );
       setMessage(
         status === "approved"
-          ? `${recommendation.id} approved: ${recommendation.quantity} items reserved for ${recommendation.shelterName}. Dispatch it from the deliveries page.`
+          ? `${recommendation.id} approved: ${quantity ?? recommendation.recommendedQuantity ?? recommendation.quantity ?? 0} items reserved for ${recommendation.shelterName}.`
           : `${recommendation.id} rejected. Stock stays at ${recommendation.inventoryCenter}.`,
       );
       setRejecting(null);
+      setRejectReason("");
+      await query.reload();
+      setRecommendations(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The recommendation could not be updated.");
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const generate = async () => {
+    setIsGenerating(true);
+    setMessage(null);
+    try {
+      const generated = await generateRecommendations();
+      setMessage(`${generated.length} recommendation(s) generated.`);
+      await query.reload();
+      setRecommendations(null);
+    } finally {
+      setIsGenerating(false);
     }
   };
 
@@ -74,9 +104,19 @@ export default function AiAllocationPage() {
         title="AI allocation review"
         description="Suggested matches between available stock and shelter needs. A coordinator makes the final call."
         actions={
-          <Link href="/admin/deliveries" className="text-[12.5px] font-medium text-winter-700 hover:text-winter-600">
-            Go to deliveries
-          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void generate()}
+              disabled={isGenerating}
+              className="rounded-lg bg-navy px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-navy-700 disabled:opacity-60"
+            >
+              {isGenerating ? "Generating..." : "Generate recommendations"}
+            </button>
+            <Link href="/admin/deliveries" className="text-[12.5px] font-medium text-winter-700 hover:text-winter-600">
+              Go to deliveries
+            </Link>
+          </div>
         }
       />
 
@@ -136,18 +176,41 @@ export default function AiAllocationPage() {
           ) : items.length === 0 ? (
             <EmptyState
               title="No recommendations"
-              description="New matches appear when shelter requests and stock are available."
+              description="Generate matches from open shelter requests and available stock."
               icon={Sparkles}
             />
           ) : (
             items.map((recommendation) => (
-              <AIRecommendationCard
-                key={recommendation.id}
-                recommendation={recommendation}
-                onApprove={() => void decide(recommendation, "approved")}
-                onReject={() => setRejecting(recommendation)}
-                isProcessing={busyId === recommendation.id}
-              />
+              <div key={recommendation.id} className="space-y-2">
+                {recommendation.status === "pending" ? (
+                  <div className="flex items-center gap-2 text-[12px] text-ink-muted">
+                    <label htmlFor={`qty-${recommendation.id}`}>Approve quantity</label>
+                    <input
+                      id={`qty-${recommendation.id}`}
+                      type="number"
+                      min={1}
+                      max={recommendation.recommendedQuantity ?? recommendation.quantity}
+                      value={quantityDrafts[recommendation.id] ?? recommendation.recommendedQuantity ?? recommendation.quantity}
+                      onChange={(event) =>
+                        setQuantityDrafts((current) => ({
+                          ...current,
+                          [recommendation.id]: Number(event.target.value),
+                        }))
+                      }
+                      className="w-20 rounded border border-navy-200 px-2 py-1 text-navy"
+                    />
+                  </div>
+                ) : null}
+                <AIRecommendationCard
+                  recommendation={recommendation}
+                  onApprove={() => void decide(recommendation, "approved")}
+                  onReject={() => {
+                    setRejecting(recommendation);
+                    setRejectReason("");
+                  }}
+                  isProcessing={busyId === recommendation.id}
+                />
+              </div>
             ))
           )}
         </div>
@@ -243,20 +306,44 @@ export default function AiAllocationPage() {
         </div>
       </div>
 
-      <ConfirmationDialog
-        open={rejecting !== null}
-        title="Reject this recommendation?"
-        description={
-          rejecting
-            ? `${rejecting.quantity} ${pluralize(rejecting.quantity, categoryMeta[rejecting.category].label).toLowerCase()} will stay at ${rejecting.inventoryCenter} and will not be reserved for ${rejecting.shelterName}.`
-            : ""
-        }
-        confirmLabel="Reject match"
-        tone="danger"
-        isConfirming={busyId !== null}
-        onConfirm={() => (rejecting ? void decide(rejecting, "rejected") : undefined)}
-        onClose={() => setRejecting(null)}
-      />
+      {rejecting ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-navy/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h3 className="text-[15px] font-semibold text-navy">Reject this recommendation?</h3>
+            <p className="mt-1 text-[12.5px] text-ink-muted">
+              {rejecting.recommendedQuantity ?? rejecting.quantity ?? 0} items will stay at {rejecting.inventoryCenter} and will not be reserved for {rejecting.shelterName}.
+            </p>
+            <label className="mt-3 block text-[12px] font-medium text-navy" htmlFor="reject-reason">
+              Reason
+            </label>
+            <textarea
+              id="reject-reason"
+              value={rejectReason}
+              onChange={(event) => setRejectReason(event.target.value)}
+              rows={3}
+              className="mt-1 w-full rounded border border-navy-200 px-3 py-2 text-[12.5px] text-navy"
+              placeholder="Explain why this recommendation is rejected."
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejecting(null)}
+                className="rounded-lg border border-navy-200 px-3.5 py-2 text-[12.5px] font-medium text-navy"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void decide(rejecting, "rejected")}
+                disabled={busyId !== null || !rejectReason.trim()}
+                className="rounded-lg bg-accent-600 px-3.5 py-2 text-[12.5px] font-medium text-white disabled:opacity-60"
+              >
+                Reject match
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

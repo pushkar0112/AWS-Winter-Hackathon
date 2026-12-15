@@ -75,6 +75,11 @@ class RequestNotPending(Conflict):
     default_message = "This request is no longer pending."
 
 
+class RecommendationNotPending(Conflict):
+    code = "RECOMMENDATION_NOT_PENDING"
+    default_message = "This recommendation is no longer pending."
+
+
 class UploadNotFound(NotFound):
     code = "UPLOAD_NOT_FOUND"
     default_message = "One or more images were not uploaded."

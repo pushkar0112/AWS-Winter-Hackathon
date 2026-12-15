@@ -16,6 +16,7 @@ from repositories.inventory import InventoryRepository
 from repositories.requests import RequestRepository
 from repositories.shelters import ShelterRepository
 from services.mappers import to_request
+from services.notification_service import NotificationService
 
 logger = get_logger("blanketrun.requests")
 
@@ -26,10 +27,12 @@ class RequestService:
         requests: RequestRepository | None = None,
         shelters: ShelterRepository | None = None,
         inventory: InventoryRepository | None = None,
+        notifications: NotificationService | None = None,
     ) -> None:
         self.requests = requests or RequestRepository()
         self.shelters = shelters or ShelterRepository()
         self.inventory = inventory or InventoryRepository()
+        self.notifications = notifications
 
     def list(
         self,
@@ -85,6 +88,26 @@ class RequestService:
 
         created = self.requests.create(item)
         self.shelters.adjust_open_requests(shelter_id, 1)
+        if self.notifications is not None:
+            self.notifications.emit(
+                recipient_id="admin",
+                category="request",
+                title="Shelter request submitted",
+                message=f"{shelter.get('name', shelter_id)} requested {payload.quantity} {payload.category.value} items.",
+                related_type="request",
+                related_id=str(created["requestId"]),
+                idempotency_key=f"request_submitted:{created['requestId']}",
+            )
+            self.notifications.record_activity(
+                actor=identity,
+                action="request_submitted",
+                entity_type="request",
+                entity_id=str(created["requestId"]),
+                summary=f"Request {created['requestId']} submitted.",
+                shelter_id=shelter_id,
+                to_status="pending",
+                idempotency_key=f"activity:request_submitted:{created['requestId']}",
+            )
         return to_request(created)
 
     def approve(self, identity: Identity, request_id: str) -> RequestDecisionOut:
@@ -121,6 +144,28 @@ class RequestService:
         self.shelters.adjust_open_requests(str(request.get("shelterId", "")), -1)
 
         updated = self.requests.get(request_id)
+        if self.notifications is not None:
+            shelter_id = str(request.get("shelterId"))
+            self.notifications.emit(
+                recipient_id=shelter_id,
+                category="request",
+                title="Request approved",
+                message=f"Request {request_id} approved for {quantity} items.",
+                related_type="request",
+                related_id=request_id,
+                idempotency_key=f"request_approved:{request_id}",
+            )
+            self.notifications.record_activity(
+                actor=identity,
+                action="request_approved",
+                entity_type="request",
+                entity_id=request_id,
+                summary=f"Request {request_id} approved.",
+                shelter_id=shelter_id,
+                from_status="pending",
+                to_status="approved",
+                idempotency_key=f"activity:request_approved:{request_id}",
+            )
         return RequestDecisionOut(
             request=to_request(updated),
             inventory_center=center_name,
@@ -136,33 +181,59 @@ class RequestService:
         if request.get("shelterId") != shelter_id:
             raise Forbidden("You can only confirm your own shelter's allocations.")
 
-        updated = self.requests.transition(
-            request_id,
-            from_status="approved",
-            to_status="fulfilled",
-            updated_at=utc_now_iso(),
-        )
-
         center_id = request.get("allocatedCenterId")
         quantity = int(request.get("quantity", 0))
         category = str(request.get("category", ""))
+        updated_at = utc_now_iso()
+        if hasattr(self.requests, "inventory"):
+            self.requests.inventory = self.inventory
         if center_id:
-            try:
-                self.inventory.mark_distributed(
-                    str(center_id), category, quantity, utc_now_iso()
-                )
-            except AppError as error:
-                # The request is already fulfilled. Log the stock mismatch for
-                # the operations team instead of failing the confirmation.
-                logger.warning(
-                    "reservation_release_failed",
-                    extra={
-                        "request_id": request_id,
-                        "center_id": center_id,
-                        "category": category,
-                        "reason": error.code,
-                    },
-                )
+            self.requests.fulfill_with_distribution(
+                request_id=request_id,
+                center_id=str(center_id),
+                category=category,
+                quantity=quantity,
+                updated_at=updated_at,
+            )
+        else:
+            updated = self.requests.transition(
+                request_id,
+                from_status="approved",
+                to_status="fulfilled",
+                updated_at=updated_at,
+            )
+        updated = self.requests.get(request_id)
+        if self.notifications is not None:
+            shelter_id = identity.require_shelter()
+            self.notifications.emit(
+                recipient_id=shelter_id,
+                category="delivery",
+                title="Receipt confirmed",
+                message=f"Receipt confirmed for request {request_id}.",
+                related_type="request",
+                related_id=request_id,
+                idempotency_key=f"receipt_confirmed:{request_id}",
+            )
+            self.notifications.emit(
+                recipient_id="admin",
+                category="delivery",
+                title="Shelter confirmed receipt",
+                message=f"Shelter confirmed receipt for request {request_id}.",
+                related_type="request",
+                related_id=request_id,
+                idempotency_key=f"receipt_confirmed_admin:{request_id}",
+            )
+            self.notifications.record_activity(
+                actor=identity,
+                action="receipt_confirmed",
+                entity_type="request",
+                entity_id=request_id,
+                summary=f"Receipt confirmed for request {request_id}.",
+                shelter_id=shelter_id,
+                from_status="approved",
+                to_status="fulfilled",
+                idempotency_key=f"activity:receipt_confirmed:{request_id}",
+            )
         return to_request(updated)
 
     def _assert_can_view(self, identity: Identity, item: dict[str, Any]) -> None:

@@ -36,6 +36,11 @@ def to_donation(item: Mapping[str, Any]) -> DonationOut:
         photo_count=int(item.get("photoCount", len(photo_keys))),
         photo_keys=[str(key) for key in photo_keys],
         notes=str(item.get("notes", "")),
+        received_quantity=int(item.get("receivedQuantity", 0)),
+        verified_quantity=int(item.get("verifiedQuantity", 0)),
+        verified_by=item.get("verifiedBy"),
+        verified_at=item.get("verifiedAt"),
+        inventory_added=bool(item.get("inventoryAdded", False)),
     )
 
 

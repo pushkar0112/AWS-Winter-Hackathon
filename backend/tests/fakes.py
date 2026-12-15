@@ -206,11 +206,36 @@ class FakeInventoryRepository:
         row["distributed"] += quantity
         return dict(row)
 
+    def release_reservation(self, center_id, category, quantity, updated_at):
+        row = self.rows[(center_id, category)]
+        if row["reserved"] < quantity:
+            raise NotFound("The matching inventory reservation was not found.")
+        row["reserved"] -= quantity
+        row["available"] += quantity
+        return dict(row)
+
+    def add_available(self, center_id, category, quantity, updated_at):
+        key = (center_id, category)
+        if key not in self.rows:
+            self.rows[key] = {
+                "centerId": center_id,
+                "center": center_id,
+                "category": category,
+                "available": 0,
+                "reserved": 0,
+                "distributed": 0,
+            }
+        row = self.rows[key]
+        row["available"] += quantity
+        row["updatedAt"] = updated_at
+        return dict(row)
+
 
 class FakeRequestRepository:
     def __init__(self, items: list[dict[str, Any]] | None = None) -> None:
         self.items = {item["requestId"]: dict(item) for item in items or [REQUEST]}
         self.reservations: list[dict[str, Any]] = []
+        self.inventory = None
 
     def list(self, *, shelter_id=None, status=None, limit=50, cursor=None):
         items = list(self.items.values())
@@ -243,6 +268,11 @@ class FakeRequestRepository:
                 "approvedAt": updated_at,
             }
         )
+        if self.inventory is not None:
+            row = self.inventory.rows.get((center_id, category))
+            if row is not None and row.get("available", 0) >= quantity:
+                row["available"] -= quantity
+                row["reserved"] += quantity
         self.reservations.append(
             {
                 "requestId": request_id,
@@ -259,6 +289,23 @@ class FakeRequestRepository:
         item["status"] = to_status
         self.items[request_id] = item
         return dict(item)
+
+    def fulfill_with_distribution(self, *, request_id, center_id, category, quantity, updated_at):
+        item = self.items.get(request_id)
+        if not item or item["status"] != "approved":
+            raise RequestNotPending()
+        # delegate inventory
+        if self.inventory is not None:
+            row = self.inventory.rows.get((center_id, category))
+            if row is None or row.get("reserved", 0) < quantity:
+                from common.errors import NotFound
+
+                raise NotFound("The matching inventory reservation was not found.")
+            row["reserved"] -= quantity
+            row["distributed"] += quantity
+        item["status"] = "fulfilled"
+        item["updatedAt"] = updated_at
+        self.items[request_id] = item
 
 
 class FakeTaskRepository:
@@ -297,6 +344,17 @@ class FakeTaskRepository:
         item["status"] = to_status
         return dict(item)
 
+    def cancel(self, task_id, volunteer_id, updated_at):
+        item = self.items[task_id]
+        if volunteer_id and item.get("claimedBy") not in (None, volunteer_id):
+            raise Conflict("This task is not assigned to you.")
+        if item.get("status") in ("delivered", "cancelled"):
+            raise Conflict("This task is already closed.")
+        item["status"] = "cancelled"
+        item["updatedAt"] = updated_at
+        self.items[task_id] = item
+        return dict(item)
+
 
 class FakeDeliveryRepository:
     def __init__(self) -> None:
@@ -323,8 +381,242 @@ class FakeDeliveryRepository:
 
     def confirm(self, delivery_id: str, completed_at: str) -> dict[str, Any]:
         item = self.get(delivery_id)
+        if item.get("status") == "delivered":
+            return item
         if item.get("status") not in ("scheduled", "in_transit"):
             raise Conflict("This delivery is already closed or not ready to confirm.")
         item.update({"status": "delivered", "completedAt": completed_at})
         self.items[delivery_id] = item
+        return dict(item)
+
+    def delay(self, delivery_id, scheduled_for, updated_at, reason=None):
+        item = self.get(delivery_id)
+        item.update({"status": "delayed", "scheduledFor": scheduled_for, "delayReason": reason or ""})
+        self.items[delivery_id] = item
+        return dict(item)
+
+    def cancel(self, delivery_id, updated_at):
+        item = self.get(delivery_id)
+        if item.get("status") == "delivered":
+            raise Conflict("This delivery cannot be cancelled.")
+        item.update({"status": "cancelled"})
+        self.items[delivery_id] = item
+        return dict(item)
+
+
+class FakeRecommendationRepository:
+    def __init__(
+        self,
+        items: list[dict[str, Any]] | None = None,
+        inventory: "FakeInventoryRepository | None" = None,
+        requests: "FakeRequestRepository | None" = None,
+    ) -> None:
+        self.items = {
+            item["recommendationId"]: dict(item)
+            for item in (items or [])
+        }
+        self.inventory = inventory
+        self.requests = requests
+        self.approvals: list[dict[str, Any]] = []
+
+    def list(self, *, status=None, shelter_id=None, limit=500, cursor=None):
+        items = list(self.items.values())
+        if status:
+            items = [item for item in items if item.get("status") == status]
+        if shelter_id:
+            items = [item for item in items if item.get("shelterId") == shelter_id]
+        items.sort(key=lambda item: float(item.get("priorityScore", 0)), reverse=True)
+        return items[:limit], None
+
+    def get(self, recommendation_id: str) -> dict[str, Any]:
+        if recommendation_id not in self.items:
+            from common.errors import NotFound
+
+            raise NotFound("Recommendation not found.")
+        return dict(self.items[recommendation_id])
+
+    def create(self, item: dict[str, Any]) -> dict[str, Any]:
+        self.items[item["recommendationId"]] = dict(item)
+        return dict(item)
+
+    def pending_for_request(self, request_id: str) -> list[dict[str, Any]]:
+        return [
+            dict(item)
+            for item in self.items.values()
+            if item.get("requestId") == request_id and item.get("status") == "pending"
+        ]
+
+    def approve_with_reservation(
+        self, *, recommendation_id, request_id, center_id, center_name, category, quantity, updated_at
+    ) -> None:
+        from common.errors import InventoryShortfall, RecommendationNotPending, RequestNotPending
+
+        rec = self.items.get(recommendation_id)
+        if not rec or rec.get("status") != "pending":
+            raise RecommendationNotPending()
+        request = self.requests.items.get(request_id) if self.requests else None
+        if not request or request.get("status") != "pending":
+            raise RequestNotPending()
+        if self.inventory is not None:
+            row = self.inventory.rows.get((center_id, category))
+            if row is None or row.get("available", 0) < quantity:
+                raise InventoryShortfall()
+            row["available"] -= quantity
+            row["reserved"] += quantity
+
+        rec.update(
+            {
+                "status": "approved",
+                "approvedQuantity": quantity,
+                "approvedCenterId": center_id,
+                "approvedCenter": center_name,
+                "approvedAt": updated_at,
+            }
+        )
+        self.items[recommendation_id] = rec
+        if self.requests is not None:
+            request.update(
+                {
+                    "status": "approved",
+                    "allocatedQuantity": request.get("allocatedQuantity", 0) + quantity,
+                    "allocatedCenterId": center_id,
+                    "allocatedCenter": center_name,
+                    "approvedAt": updated_at,
+                }
+            )
+            self.requests.items[request_id] = request
+        self.approvals.append(
+            {
+                "recommendationId": recommendation_id,
+                "requestId": request_id,
+                "centerId": center_id,
+                "category": category,
+                "quantity": quantity,
+            }
+        )
+
+    def reject(self, recommendation_id: str, reason: str, updated_at: str) -> dict[str, Any]:
+        from common.errors import RecommendationNotPending
+
+        rec = self.items.get(recommendation_id)
+        if not rec or rec.get("status") != "pending":
+            raise RecommendationNotPending()
+        rec.update(
+            {
+                "status": "rejected",
+                "rejectionReason": reason,
+                "rejectedAt": updated_at,
+            }
+        )
+        self.items[recommendation_id] = rec
+        return dict(rec)
+
+
+class FakeNotificationRepository:
+    def __init__(self) -> None:
+        self.items: dict[str, dict[str, Any]] = {}
+        self.idempotency: set[str] = set()
+
+    def list_for_recipient(self, recipient_id, *, unread_only=False, limit=50, cursor=None):
+        items = [dict(v) for v in self.items.values() if v.get("recipientId") == recipient_id]
+        if unread_only:
+            items = [item for item in items if not item.get("read")]
+        items.sort(key=lambda item: str(item.get("createdAt", "")), reverse=True)
+        return items[:limit], None
+
+    def get(self, notification_id: str) -> dict[str, Any]:
+        if notification_id not in self.items:
+            from common.errors import NotFound
+
+            raise NotFound("Notification not found.")
+        return dict(self.items[notification_id])
+
+    def create(self, item: dict[str, Any]) -> dict[str, Any]:
+        if item.get("idempotencyKey") in self.idempotency:
+            from common.errors import Conflict
+
+            raise Conflict("Duplicate notification.")
+        self.items[item["notificationId"]] = dict(item)
+        self.idempotency.add(item["idempotencyKey"])
+        return dict(item)
+
+    def create_if_absent(self, item: dict[str, Any]) -> bool:
+        try:
+            self.create(item)
+            return True
+        except Exception:
+            return False
+
+    def mark_read(self, notification_id, recipient_id, read_at):
+        item = self.get(notification_id)
+        if item.get("recipientId") != recipient_id:
+            from common.errors import NotFound
+
+            raise NotFound("Notification not found.")
+        item["read"] = True
+        item["readAt"] = read_at
+        self.items[notification_id] = item
+        return dict(item)
+
+    def mark_all_read(self, recipient_id, read_at):
+        count = 0
+        for nid, item in list(self.items.items()):
+            if item.get("recipientId") == recipient_id and not item.get("read"):
+                item["read"] = True
+                item["readAt"] = read_at
+                self.items[nid] = item
+                count += 1
+        return count
+
+    def count_unread(self, recipient_id):
+        return sum(1 for item in self.items.values() if item.get("recipientId") == recipient_id and not item.get("read"))
+
+
+class FakeActivityRepository:
+    def __init__(self) -> None:
+        self.items: list[dict[str, Any]] = []
+        self.idempotency: set[str] = set()
+
+    def create(self, item: dict[str, Any]) -> dict[str, Any]:
+        if item.get("idempotencyKey") in self.idempotency:
+            from common.errors import Conflict
+
+            raise Conflict("Duplicate activity.")
+        self.items.append(dict(item))
+        self.idempotency.add(item["idempotencyKey"])
+        return dict(item)
+
+    def list_for_user(self, *, role, user_id, shelter_id=None, limit=50, cursor=None):
+        filtered = []
+        for item in self.items:
+            if role == "admin":
+                filtered.append(item)
+            elif role == "donor" and (item.get("donorId") == user_id or item.get("actorId") == user_id):
+                filtered.append(item)
+            elif role == "shelter" and (item.get("shelterId") == shelter_id or item.get("actorId") == user_id):
+                filtered.append(item)
+            elif role == "volunteer" and (item.get("volunteerId") == user_id or item.get("actorId") == user_id):
+                filtered.append(item)
+        filtered.sort(key=lambda x: str(x.get("createdAt", "")), reverse=True)
+        offset = 0
+        if isinstance(cursor, dict) and "offset" in cursor:
+            try:
+                offset = int(cursor["offset"])
+            except (TypeError, ValueError):
+                offset = 0
+        page = [dict(x) for x in filtered[offset : offset + limit]]
+        next_cursor = {"offset": offset + limit} if offset + limit < len(filtered) else None
+        return page, next_cursor
+
+
+class FakeNotificationPreferenceRepository:
+    def __init__(self) -> None:
+        self.items: dict[str, dict[str, Any]] = {}
+
+    def get(self, user_id: str):
+        return self.items.get(user_id)
+
+    def save(self, user_id, categories, updated_at):
+        item = {"userId": user_id, "categories": list(categories), "updatedAt": updated_at}
+        self.items[user_id] = item
         return dict(item)

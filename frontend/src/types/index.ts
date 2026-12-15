@@ -4,9 +4,15 @@ export type ItemCategory = "blanket" | "jacket" | "sweater";
 
 export type DonationStatus =
   | "pending"
+  | "submitted"
+  | "approved"
+  | "received"
+  | "verified"
+  | "inventory_available"
   | "collected"
   | "in_transit"
   | "delivered"
+  | "rejected"
   | "cancelled";
 
 export type Condition = "new" | "gently_used";
@@ -15,9 +21,9 @@ export type Urgency = "low" | "medium" | "high" | "critical";
 
 export type RequestStatus = "pending" | "approved" | "fulfilled" | "rejected";
 
-export type TaskStatus = "available" | "claimed" | "picked_up" | "delivered";
+export type TaskStatus = "available" | "claimed" | "picked_up" | "delivered" | "cancelled" | "delayed";
 
-export type DeliveryStatus = "scheduled" | "in_transit" | "delivered" | "delayed";
+export type DeliveryStatus = "scheduled" | "in_transit" | "delivered" | "delayed" | "cancelled";
 
 export type RecommendationStatus = "pending" | "approved" | "rejected";
 
@@ -176,15 +182,116 @@ export interface Recommendation {
   id: string;
   inventoryCenter: string;
   category: ItemCategory;
-  quantity: number;
+  quantity?: number;
   shelterId: string;
   shelterName: string;
   urgency: Urgency;
-  matchScore: number;
+  matchScore?: number;
   distanceKm: number;
   etaHours: number;
   reasons: string[];
   status: RecommendationStatus;
+  requestId?: string;
+  requestedQuantity?: number;
+  recommendedQuantity?: number;
+  approvedQuantity?: number;
+  priorityScore?: number;
+  priorityCategory?: string;
+  availableInventory?: number;
+  unfulfilledQuantity?: number;
+  inventoryCenterId?: string;
+  explanation?: string;
+  warnings?: string[];
+  missingInformation?: string[];
+  createdAt?: string;
+  scoringBreakdown?: {
+    priorityScore: number;
+    factors: {
+      name: string;
+      rawScore: number;
+      weight: number;
+      contribution: number;
+      available: boolean;
+      note: string;
+    }[];
+    effectiveWeights: Record<string, number>;
+    omittedFactors: string[];
+    normalization: string;
+  };
+}
+
+export interface AnalyticsRange {
+  preset: string;
+  start: string;
+  end: string;
+}
+
+export interface AnalyticsTimeSeriesPoint {
+  date: string;
+  donations: number;
+  donationQuantity: number;
+  deliveries: number;
+  requests: number;
+}
+
+export interface AnalyticsCategoryBreakdown {
+  category: string;
+  quantity: number;
+}
+
+export interface AnalyticsInventoryBreakdown {
+  center: string;
+  category: string;
+  available: number;
+  reserved: number;
+  distributed: number;
+}
+
+export interface AnalyticsShelterRanking {
+  shelterId: string;
+  name: string;
+  fulfilledRequests: number;
+  deliveredQuantity: number;
+}
+
+export interface AnalyticsUrgencyCount {
+  urgency: string;
+  count: number;
+}
+
+export interface AnalyticsGeoPoint {
+  id: string;
+  name: string;
+  kind: string;
+  latitude: number;
+  longitude: number;
+  value: number;
+}
+
+export interface AnalyticsDeliveryPerformance {
+  total: number;
+  delivered: number;
+  delayed: number;
+  scheduled: number;
+  inTransit: number;
+  successRate: number;
+  averageCompletionDays: number;
+}
+
+export interface AnalyticsReport {
+  role: string;
+  generatedAt: string;
+  range: AnalyticsRange;
+  metrics: Record<string, number>;
+  donationsOverTime: AnalyticsTimeSeriesPoint[];
+  donationsByCategory: AnalyticsCategoryBreakdown[];
+  requestStatusCounts: Record<string, number>;
+  inventoryBreakdown: AnalyticsInventoryBreakdown[];
+  shelterRankings: AnalyticsShelterRanking[];
+  deliveryPerformance: AnalyticsDeliveryPerformance;
+  urgencyDistribution: AnalyticsUrgencyCount[];
+  geographic: AnalyticsGeoPoint[];
+  geographicAvailable: boolean;
 }
 
 export interface Metric {

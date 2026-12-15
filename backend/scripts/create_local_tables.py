@@ -118,6 +118,30 @@ TABLES = [
         "AttributeDefinitions": [{"AttributeName": "volunteerId", "AttributeType": "S"}],
         "BillingMode": "PAY_PER_REQUEST",
     },
+    {
+        "TableName": settings.table_allocations,
+        "KeySchema": [{"AttributeName": "recommendationId", "KeyType": "HASH"}],
+        "AttributeDefinitions": [{"AttributeName": "recommendationId", "AttributeType": "S"}],
+        "BillingMode": "PAY_PER_REQUEST",
+    },
+    {
+        "TableName": settings.table_notifications,
+        "KeySchema": [{"AttributeName": "notificationId", "KeyType": "HASH"}],
+        "AttributeDefinitions": [{"AttributeName": "notificationId", "AttributeType": "S"}],
+        "BillingMode": "PAY_PER_REQUEST",
+    },
+    {
+        "TableName": settings.table_activity,
+        "KeySchema": [{"AttributeName": "activityId", "KeyType": "HASH"}],
+        "AttributeDefinitions": [{"AttributeName": "activityId", "AttributeType": "S"}],
+        "BillingMode": "PAY_PER_REQUEST",
+    },
+    {
+        "TableName": settings.table_notification_preferences,
+        "KeySchema": [{"AttributeName": "userId", "KeyType": "HASH"}],
+        "AttributeDefinitions": [{"AttributeName": "userId", "AttributeType": "S"}],
+        "BillingMode": "PAY_PER_REQUEST",
+    },
 ]
 
 for table in TABLES:

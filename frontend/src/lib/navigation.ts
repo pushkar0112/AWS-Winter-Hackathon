@@ -39,7 +39,10 @@ export const roleNavigation: Record<Role, RoleNavigation> = {
       },
       {
         title: "Account",
-        items: [{ label: "Settings", href: "/admin/settings", icon: "Settings" }],
+        items: [
+          { label: "Notifications", href: "/admin/notifications", icon: "Bell" },
+          { label: "Settings", href: "/admin/settings", icon: "Settings" },
+        ],
       },
     ],
   },
@@ -54,6 +57,7 @@ export const roleNavigation: Record<Role, RoleNavigation> = {
           { label: "Donations", href: "/donor", icon: "HeartHandshake" },
           { label: "Donation history", href: "/donor#history", icon: "History" },
           { label: "Collection centers", href: "/donor#centers", icon: "MapPin" },
+          { label: "Notifications", href: "/donor/notifications", icon: "Bell" },
         ],
       },
       {
@@ -76,6 +80,7 @@ export const roleNavigation: Record<Role, RoleNavigation> = {
           { label: "Available tasks", href: "/volunteer", icon: "Map" },
           { label: "My claimed tasks", href: "/volunteer#claimed", icon: "Route" },
           { label: "Pickup locations", href: "/volunteer#pickups", icon: "MapPin" },
+          { label: "Notifications", href: "/volunteer/notifications", icon: "Bell" },
         ],
       },
       {
@@ -98,6 +103,7 @@ export const roleNavigation: Record<Role, RoleNavigation> = {
           { label: "Shelter overview", href: "/shelter", icon: "Home" },
           { label: "Request supplies", href: "/shelter#request", icon: "ClipboardList" },
           { label: "Allocations", href: "/shelter#allocations", icon: "PackageCheck" },
+          { label: "Notifications", href: "/shelter/notifications", icon: "Bell" },
         ],
       },
       {
