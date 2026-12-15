@@ -165,7 +165,7 @@ A deployment is accepted when:
 - A1–A10, B1–B8, C1–C19, D1–D10, E1–E6 and F1–F7 pass, or each failure has a written, accepted exception.
 - No token, credential or personal photo is exposed in logs, the repository or a screenshot.
 - Rollback is proven once on the dev stack (deploy a trivial change, then roll back).
-- The production blockers in `PHASE_6_AWS_READINESS_REPORT.md` are closed or accepted in writing.
+- The production blockers in `docs/archive/PHASE_6_AWS_READINESS_REPORT.md` are closed or accepted in writing.
 
 ## 7. Evidence to capture
 

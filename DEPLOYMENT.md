@@ -24,7 +24,7 @@ npm audit --omit=dev
 ```
 
 All of these must pass. Do not deploy on a failed check. Section 2 of
-`PHASE_6_AWS_READINESS_REPORT.md` records the current results, including the
+`docs/archive/PHASE_6_AWS_READINESS_REPORT.md` records the current results, including the
 open Next.js advisory that blocks a production deploy.
 
 The step-by-step operational sequence, post-deploy checks and rollback are in

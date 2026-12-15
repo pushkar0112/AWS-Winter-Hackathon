@@ -109,7 +109,7 @@ Legend: ✅ in place · ⚠️ needs a manual step or has a limit · ❌ not bui
 | Check | Status | Notes |
 | --- | --- | --- |
 | Backend pins | ✅ | boto3 and pydantic with upper bounds. |
-| Frontend audit | ✅ | `next@16.5.1`, `react@19.3.1`: `npm audit --omit=dev` reports 0 vulnerabilities. See `PHASE_7A_SECURITY_UPGRADE_REPORT.md`. |
+| Frontend audit | ✅ | `next@16.5.1`, `react@19.3.1`: `npm audit --omit=dev` reports 0 vulnerabilities. See `docs/archive/PHASE_7A_SECURITY_UPGRADE_REPORT.md`. |
 | Frontend dev tooling | ⚠️ | `npm audit` still reports `vitest`/`tinypool`/`@vitest/mocker` (dev only). Fix needs `vitest@5`, a separate change. |
 | Python audit | ✅ | `pip-audit -r src/requirements.txt` reports no known vulnerabilities. |
 | Lambda build platform | ✅ | `sam build` resolved Linux ARM64 wheels for pydantic. |
