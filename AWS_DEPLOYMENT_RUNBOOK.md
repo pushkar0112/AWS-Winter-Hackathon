@@ -2,7 +2,7 @@
 
 Operational steps for the first deploy and for later releases.
 
-**Status: nothing in this runbook has been executed.** No stack exists. Do not run `sam deploy` until the owner approves, and resolve the Next.js advisory in `PHASE_6_AWS_READINESS_REPORT.md` (F6) before a production deploy.
+**Status: nothing in this runbook has been executed.** No stack exists. Do not run `sam deploy` until the owner approves, and resolve the Next.js advisory in `docs/archive/PHASE_6_AWS_READINESS_REPORT.md` (F6) before a production deploy.
 
 ## 0. Facts to fix before you start
 

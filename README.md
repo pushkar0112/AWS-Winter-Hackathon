@@ -79,7 +79,7 @@ outside the caller's donation namespace is refused. Signed URLs expire after
 - `DEPLOYMENT.md` — build, deploy, smoke test and rollback steps.
 - `AWS_RESOURCES.md` — every resource the template creates.
 - `SECURITY_CHECKLIST.md` — what is protected and what is still open.
-- `PHASE_6_AWS_READINESS_REPORT.md` — what is verified, mocked, untested or blocking.
+- `docs/archive/PHASE_6_AWS_READINESS_REPORT.md` — what is verified, mocked, untested or blocking.
 - `INTEGRATION_TEST_PLAN.md` — the local and real-AWS test matrix.
 
 ## Status
@@ -89,5 +89,5 @@ outside the caller's donation namespace is refused. Signed URLs expire after
 - SAM template validates and builds (`sam validate --lint`, `sam build`).
 - Not deployed. No Bedrock integration.
 - A production build without Cognito and API settings shows a configuration notice; it does not serve demo data.
-- Next.js 16.5.1 upgrade done; production `npm audit` is clean. See `PHASE_7A_SECURITY_UPGRADE_REPORT.md`.
+- Next.js 16.5.1 upgrade done; production `npm audit` is clean. See `docs/archive/PHASE_7A_SECURITY_UPGRADE_REPORT.md`.
 - Production deploy still waits on the Phase 6 operational items (alarms, backups, SES) and real-AWS tests.
